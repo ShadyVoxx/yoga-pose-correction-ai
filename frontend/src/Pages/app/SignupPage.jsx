@@ -53,7 +53,7 @@ const SignupPage = () => {
   return (
     <div className="app-auth-shell"><div className="auth-orb auth-orb--one"/><div className="auth-orb auth-orb--two"/><div className="auth-grid"/><div className="app-card auth-card app-form-wrap">
         <h1>Create your account</h1><p className="auth-intro">Set up your personal practice profile in a few simple steps.</p>
-        <div className="signup-steps">{["Account","Profile","Experience"].map((label,index)=><div className={step >= index+1 ? "active" : ""} key={label}><span>{index+1}</span><small>{label}</small></div>)}</div>
+        <div className="signup-steps">{["Account","Profile","Experience"].map((label,index)=><div className={step >= index+1 ? "active" : ""} key={label} style={{cursor: index+1 <= step ? "pointer" : "default"}} onClick={()=>{ if(index+1 <= step) setStep(index+1); }}><span>{index+1}</span><small>{label}</small></div>)}</div>
         {step === 1 ? (
           <>
             <h2 className="h6">Step 1: Account</h2>
