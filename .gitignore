@@ -34,3 +34,13 @@ new_sessions_cmrg/
 training_data_augmented.json
 training_data_augmented.json.augment_report.json
 review_labels.json
+bad_form_samples.json
+bad_form_samples.json.report.json
+synthetic_samples_only.json
+training_data_real.json
+labels_aug.json
+labels_base.json
+model_config_aug.json
+model_config_base.json
+tfjs_model_aug/
+tfjs_model_base/

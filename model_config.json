@@ -5,8 +5,8 @@
   "imuFeatureSize": 6,
   "totalFeatureSize": 117,
   "numClasses": 74,
-  "trainedAt": "2026-12-07T17:40:11.412Z",
-  "trainSamples": 139969,
-  "valSamples": 24701,
-  "valAccuracy": 0.9062790870666504
+  "trainedAt": "2026-12-07T18:50:23.714Z",
+  "trainSamples": 165561,
+  "valSamples": 29217,
+  "valAccuracy": 0.9218605756759644
 }

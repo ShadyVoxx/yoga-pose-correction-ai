@@ -138,7 +138,7 @@ async function train() {
     }));
 
     model.compile({
-        optimizer: tf.train.adam(0.0005),  // slower LR → smoother convergence
+        optimizer: tf.train.adam(0.0003),  // slower LR → smoother convergence
         loss: 'categoricalCrossentropy',
         metrics: ['accuracy']
     });
@@ -147,9 +147,9 @@ async function train() {
 
     console.log('\nTraining model...');
 
-    const EPOCHS = 150;
+    const EPOCHS = 200;
     let bestValAcc = 0, bestWeights = null, patience = 0;
-    const PATIENCE = 15; // stop if no improvement for 15 epochs
+    const PATIENCE = 20; // stop if no improvement for 20 epochs
 
     await model.fit(trainX, trainY, {
         epochs: EPOCHS,
@@ -159,7 +159,7 @@ async function train() {
         callbacks: {
             onEpochEnd: async (epoch, logs) => {
                 console.log(
-                    `Epoch ${epoch + 1}/${EPOCHS} - loss: ${logs.loss.toFixed(4)} - acc: ${logs.acc.toFixed(4)} ` +
+                    `Epoch ${String(epoch + 1).padStart(3)}/${EPOCHS} - loss: ${logs.loss.toFixed(4)} - acc: ${logs.acc.toFixed(4)} ` +
                     `- val_loss: ${logs.val_loss.toFixed(4)} - val_acc: ${logs.val_acc.toFixed(4)}` +
                     (logs.val_acc > bestValAcc ? ' ✓' : '')
                 );
