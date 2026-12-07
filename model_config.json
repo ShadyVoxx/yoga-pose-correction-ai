@@ -1,12 +1,12 @@
 {
-  "imuEnabled": false,
+  "imuEnabled": true,
   "landmarkFeatureSize": 99,
   "angleFeatureSize": 12,
   "imuFeatureSize": 6,
   "totalFeatureSize": 117,
   "numClasses": 74,
-  "trainedAt": "2026-12-07T18:50:23.714Z",
+  "trainedAt": "2026-12-07T21:05:21.877Z",
   "trainSamples": 165561,
   "valSamples": 29217,
-  "valAccuracy": 0.9218605756759644
+  "valAccuracy": 0.9267207384109497
 }

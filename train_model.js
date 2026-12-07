@@ -27,7 +27,7 @@ const CONFIG_FILE = join(__dirname, 'model_config.json');
 // then re-run this script. No data re-collection/reprocessing is needed —
 // the real imuFeatures are already stored in training_data.json.
 // --------------------------------------------------------------------------
-export const IMU_ENABLED = false;
+export const IMU_ENABLED = true;
 export const LANDMARK_FEATURE_SIZE = 99;                          // 33 landmarks * (x, y, z)
 export const ANGLE_FEATURE_SIZE   = JOINT_ANGLE_FEATURE_SIZE;    // 12 derived joint-angle features
 export const IMU_FEATURE_SIZE     = 6;                            // [ax, ay, az, gx, gy, gz]

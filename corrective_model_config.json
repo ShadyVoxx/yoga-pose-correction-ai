@@ -92,8 +92,8 @@
     "Vrkasana (Tree Pose)_Step3",
     "Vrkasana (Tree Pose)_Step4"
   ],
-  "valAccuracy": 0.8430179953575134,
-  "detectionRate": 0.9152702702702703,
-  "falsePositiveRate": 0.016722972972972972,
-  "trainedAt": "2026-12-07T20:09:54.363Z"
+  "valAccuracy": 0.8481981754302979,
+  "detectionRate": 0.9423986486486486,
+  "falsePositiveRate": 0.015675675675675675,
+  "trainedAt": "2026-12-07T21:20:28.618Z"
 }
