@@ -6,7 +6,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import dgram from 'dgram';
-import { computeJointAngles, JOINT_ANGLE_FEATURE_SIZE, computePostureDescriptors, POSTURE_DESCRIPTOR_NAMES } from './pose_features.mjs';
+import { computeJointAngles, JOINT_ANGLE_FEATURE_SIZE, JOINT_ANGLE_NAMES, computePostureDescriptors, POSTURE_DESCRIPTOR_NAMES } from './pose_features.mjs';
 import { computeEightAngles, getCorrections, getTargetAngles, diffCompareAngle, keyJointVisibility } from './yogatwin_angles.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -18,6 +18,8 @@ const MODEL_DIR = join(__dirname, 'tfjs_model');
 const LABELS_FILE = join(__dirname, 'labels.json');
 const MODEL_CONFIG_FILE = join(__dirname, 'model_config.json');
 const STEP_REFERENCE_STATS_FILE = join(__dirname, 'step_reference_stats.json');
+const CORRECTIVE_MODEL_DIR = join(__dirname, 'tfjs_corrective_model');
+const CORRECTIVE_MODEL_CONFIG_FILE = join(__dirname, 'corrective_model_config.json');
 
 // ── Frame logging (for Unreal Engine Digital Twin) ──────────────────────────
 // Appends one JSON object per frame to frame_log.jsonl (JSON Lines format).
@@ -284,6 +286,9 @@ function normalizeLandmarks(flat99) {
 let model = null;
 let labels = [];
 let isUsingMockModel = false;
+let correctiveModel = null;
+let correctiveClasses = [];
+let correctiveStepLabels = [];
 
 async function loadModel() {
   if (fs.existsSync(LABELS_FILE) && fs.existsSync(join(MODEL_DIR, 'model.json'))) {
@@ -309,6 +314,21 @@ async function loadModel() {
   } else {
     console.log('\n⚠️ No local ML model found. Falling back to Mock for demonstration.');
     isUsingMockModel = true;
+  }
+
+  // Load corrective feedback classifier
+  if (fs.existsSync(CORRECTIVE_MODEL_CONFIG_FILE) && fs.existsSync(join(CORRECTIVE_MODEL_DIR, 'model.json'))) {
+    try {
+      correctiveModel = await tf.loadLayersModel(`file://${CORRECTIVE_MODEL_DIR}/model.json`);
+      const corrCfg = JSON.parse(fs.readFileSync(CORRECTIVE_MODEL_CONFIG_FILE, 'utf8'));
+      correctiveClasses = corrCfg.classes ?? [];
+      correctiveStepLabels = corrCfg.stepLabels ?? [];
+      console.log(`🩺 Corrective classifier loaded (${correctiveClasses.length} classes, ${correctiveStepLabels.length} steps, val_acc ${corrCfg.valAccuracy ? (corrCfg.valAccuracy * 100).toFixed(1) + '%' : 'unknown'}, detection ${corrCfg.detectionRate ? (corrCfg.detectionRate * 100).toFixed(1) + '%' : 'unknown'})`);
+    } catch (e) {
+      console.error('⚠️ Could not load corrective model:', e.message);
+    }
+  } else {
+    console.log('⚠️ No corrective model found — will fall back to rule-based feedback.');
   }
 }
 loadModel();
@@ -505,19 +525,67 @@ const DESCRIPTOR_MATCH_THRESHOLD = 0.7;
 // below only — arm position isn't separately verified.
 
 /**
- * Compare the live posture descriptors to the reference median/MAD for the
- * expected step, and return up to MAX_CORRECTIONS natural-language
- * corrective phrases for the descriptors that deviate the most.
+ * ML-based corrective feedback using the trained corrective classifier.
+ * Falls back to the z-score rule-based approach if the model isn't loaded.
  *
- * Median/MAD (rather than mean/std) is used because the training data
- * combines many participants and has real outlier frames — median/MAD
- * describes the "typical" posture for a step without being skewed by those
- * outliers, which makes the live comparison much more stable.
- *
- * Returns [] if there's no reference data or nothing is significantly off.
+ * @param {number[]} angleFeatures   - 12 joint angles from computeJointAngles()
+ * @param {number[]} normalizedFeatures - 99 normalized landmark values
+ * @param {number[]} imuFeatures     - 6 IMU values (zeros if disabled)
+ * @param {string}   expectedLabel   - e.g. "Tadasana (Mountain Pose)_Step0"
+ * @param {object}   refEntry        - entry from stepReferenceStats[expectedLabel]
+ * @returns {Promise<string[]>}      - up to MAX_CORRECTIONS feedback phrases
  */
-function generateCorrectiveFeedback(liveDescriptors, refEntry) {
+async function generateCorrectiveFeedback(angleFeatures, normalizedFeatures, imuFeatures, expectedLabel, refEntry) {
+  // ── ML path ──────────────────────────────────────────────────────────────
+  if (correctiveModel && correctiveClasses.length > 0 && correctiveStepLabels.length > 0) {
+    try {
+      // Build 203-feature input: 117 pose + 12 z-scores + 74 step one-hot
+      const poseFeats = [...normalizedFeatures, ...angleFeatures, ...imuFeatures]; // 117
+
+      // 12 z-scores (joint angles vs step reference)
+      const zScores = JOINT_ANGLE_NAMES.map((name, i) => {
+        const descriptor = refEntry?.descriptors?.[name];
+        if (!descriptor) return 0;
+        const spread = Math.max(descriptor.mad, descriptorStdFloor(name));
+        return (angleFeatures[i] - descriptor.median) / spread;
+      });
+
+      // 74-way step one-hot
+      const stepOneHot = new Array(correctiveStepLabels.length).fill(0);
+      const stepIdx = correctiveStepLabels.indexOf(expectedLabel);
+      if (stepIdx >= 0) stepOneHot[stepIdx] = 1;
+
+      const inputVec = [...poseFeats, ...zScores, ...stepOneHot]; // 203
+      const inputTensor = tf.tensor2d([inputVec]);
+      const predTensor = correctiveModel.predict(inputTensor);
+      const predScores = await predTensor.data();
+      inputTensor.dispose();
+      predTensor.dispose();
+
+      // Get top predicted joint
+      let bestClassIdx = 0;
+      for (let i = 1; i < predScores.length; i++) {
+        if (predScores[i] > predScores[bestClassIdx]) bestClassIdx = i;
+      }
+      const predictedClass = correctiveClasses[bestClassIdx];
+
+      if (predictedClass === 'none') return [];
+
+      // Determine direction (low/high) from z-score sign
+      const angleIdx = JOINT_ANGLE_NAMES.indexOf(predictedClass);
+      const z = angleIdx >= 0 ? zScores[angleIdx] : 0;
+      const fb = DESCRIPTOR_FEEDBACK[predictedClass];
+      if (!fb) return [];
+      const phrase = z < 0 ? fb.low : fb.high;
+      return [phrase];
+    } catch (e) {
+      console.error('⚠️ Corrective model inference failed, falling back to rule-based:', e.message);
+    }
+  }
+
+  // ── Rule-based fallback (z-score on posture descriptors) ─────────────────
   if (!refEntry || !refEntry.descriptors) return [];
+  const liveDescriptors = computePostureDescriptors(normalizedFeatures);
 
   const deviations = [];
   for (let i = 0; i < POSTURE_DESCRIPTOR_NAMES.length; i++) {
@@ -965,7 +1033,7 @@ app.post('/api/analyze-frame', async (req, res) => {
       // Merge descriptor-based corrections (specific to each step via reference
       // stats) with YogaTwin joint-angle corrections (pose-level ideal angles).
       // Descriptor phrases are preferred; YogaTwin fills in any gaps.
-      const correctivePhrases = generateCorrectiveFeedback(postureDescriptors, stepReferenceStats[expectedLabel]);
+      const correctivePhrases = await generateCorrectiveFeedback(angleFeatures, normalizedFeatures, imuFeatures, expectedLabel, stepReferenceStats[expectedLabel]);
       const allCorrections = correctivePhrases.length > 0
         ? correctivePhrases
         : ytCorrections.slice(0, 2); // cap to 2 so feedback stays concise
