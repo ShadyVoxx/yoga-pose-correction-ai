@@ -233,7 +233,7 @@ const OLLAMA_VISION_MODEL = process.env.OLLAMA_VISION_MODEL || 'llava';
 //
 // To enable later: flip this flag here AND in train_model.js, then retrain.
 // --------------------------------------------------------------------------
-let IMU_ENABLED = false;
+let IMU_ENABLED = false; // accel/gyro zero in CMRG data — only quat recorded; re-enable when real accel/gyro available
 let LANDMARK_FEATURE_SIZE = 99; // 33 landmarks * (x, y, z)
 let ANGLE_FEATURE_SIZE = JOINT_ANGLE_FEATURE_SIZE; // 12 derived joint-angle features
 let IMU_FEATURE_SIZE = 6;       // [ax, ay, az, gx, gy, gz]

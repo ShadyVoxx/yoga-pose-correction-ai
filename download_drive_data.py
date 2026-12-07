@@ -29,6 +29,7 @@ DRIVE_FOLDERS = {
     "VMCY_July2026":   "1g12i88VkUfcTFERXvEbw_tXy-ftGtpRp",
     "cblyoga_setB":    "1OlRnrovBgzBedUJlDQ11Mc5fV1qAfpwh",
     "vmcy_setB":       "1ACjMlg8KIVMj01d_wsWgDmgSasXCHHvd",
+    "cmrg_Dec2026":    "1UmUSu5fH4ITiegS4f0sV3iV-R5bGdko1",
 }
 
 DOWNLOAD_FILES = {"landmarks.json", "metadata.json"}

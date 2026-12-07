@@ -2,6 +2,7 @@ import tf from '@tensorflow/tfjs-node';
 import fs from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { computeJointAngles, JOINT_ANGLE_FEATURE_SIZE } from './pose_features.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_FILE = join(__dirname, 'training_data.json');
@@ -27,15 +28,26 @@ const CONFIG_FILE = join(__dirname, 'model_config.json');
 // the real imuFeatures are already stored in training_data.json.
 // --------------------------------------------------------------------------
 export const IMU_ENABLED = false;
-export const LANDMARK_FEATURE_SIZE = 99; // 33 landmarks * (x, y, z)
-export const IMU_FEATURE_SIZE = 6;       // [ax, ay, az, gx, gy, gz]
-export const TOTAL_FEATURE_SIZE = LANDMARK_FEATURE_SIZE + IMU_FEATURE_SIZE;
+export const LANDMARK_FEATURE_SIZE = 99;                          // 33 landmarks * (x, y, z)
+export const ANGLE_FEATURE_SIZE   = JOINT_ANGLE_FEATURE_SIZE;    // 12 derived joint-angle features
+export const IMU_FEATURE_SIZE     = 6;                            // [ax, ay, az, gx, gy, gz]
+export const TOTAL_FEATURE_SIZE   = LANDMARK_FEATURE_SIZE + ANGLE_FEATURE_SIZE + IMU_FEATURE_SIZE; // 117
 
 function buildFeatureVector(item) {
+    // item.features is the 99-dim normalized landmark vector (hip-centered,
+    // torso-scale-normalized — same as what server.js produces at inference).
+    const landmarks = item.features.slice(0, LANDMARK_FEATURE_SIZE);
+
+    // 12 joint-angle features — MUST be computed identically to server.js so
+    // training distribution matches inference distribution.
+    const angles = computeJointAngles(landmarks);
+
+    // IMU: real values when enabled, otherwise zero-filled
     const imu = IMU_ENABLED && Array.isArray(item.imuFeatures) && item.imuFeatures.length === IMU_FEATURE_SIZE
         ? item.imuFeatures
         : new Array(IMU_FEATURE_SIZE).fill(0);
-    return [...item.features, ...imu];
+
+    return [...landmarks, ...angles, ...imu];
 }
 
 async function train() {
@@ -53,7 +65,7 @@ async function train() {
     }
 
     console.log(`IMU features: ${IMU_ENABLED ? 'ENABLED' : 'disabled (zero-filled, weight = 0)'}`);
-    console.log(`Feature vector size: ${TOTAL_FEATURE_SIZE} (${LANDMARK_FEATURE_SIZE} landmark + ${IMU_FEATURE_SIZE} IMU)`);
+    console.log(`Feature vector size: ${TOTAL_FEATURE_SIZE} (${LANDMARK_FEATURE_SIZE} landmark + ${ANGLE_FEATURE_SIZE} angles + ${IMU_FEATURE_SIZE} IMU)`);
 
     // Extract unique labels to create categorical one-hot encoding
     const uniqueLabels = [...new Set(data.map(d => d.label))].sort();
@@ -91,23 +103,29 @@ async function train() {
     console.log(`Input Shape: ${trainX.shape}`);
     console.log(`Label Shape: ${trainY.shape}`);
 
-    // Build the MLP model
+    // Build the MLP model — wider for 74-class problem
     const model = tf.sequential();
 
+    // Simpler architecture — batch norm + heavy dropout was causing underfitting
+    // (train acc 70% < val acc 83%). Lighter dropout lets the model converge.
     model.add(tf.layers.dense({
-        units: 256,
+        units: 512,
         activation: 'relu',
         inputShape: [TOTAL_FEATURE_SIZE]
     }));
+    model.add(tf.layers.dropout({ rate: 0.15 }));
 
-    model.add(tf.layers.dropout({ rate: 0.3 }));
+    model.add(tf.layers.dense({
+        units: 256,
+        activation: 'relu'
+    }));
+    model.add(tf.layers.dropout({ rate: 0.15 }));
 
     model.add(tf.layers.dense({
         units: 128,
         activation: 'relu'
     }));
-
-    model.add(tf.layers.dropout({ rate: 0.2 }));
+    model.add(tf.layers.dropout({ rate: 0.1 }));
 
     model.add(tf.layers.dense({
         units: 64,
@@ -120,7 +138,7 @@ async function train() {
     }));
 
     model.compile({
-        optimizer: tf.train.adam(0.001),
+        optimizer: tf.train.adam(0.0005),  // slower LR → smoother convergence
         loss: 'categoricalCrossentropy',
         metrics: ['accuracy']
     });
@@ -129,20 +147,42 @@ async function train() {
 
     console.log('\nTraining model...');
 
+    const EPOCHS = 150;
+    let bestValAcc = 0, bestWeights = null, patience = 0;
+    const PATIENCE = 15; // stop if no improvement for 15 epochs
+
     await model.fit(trainX, trainY, {
-        epochs: 40,
-        batchSize: 64,
+        epochs: EPOCHS,
+        batchSize: 128,
         shuffle: true,
         validationData: [valX, valY],
         callbacks: {
-            onEpochEnd: (epoch, logs) => {
+            onEpochEnd: async (epoch, logs) => {
                 console.log(
-                    `Epoch ${epoch + 1}/40 - loss: ${logs.loss.toFixed(4)} - acc: ${logs.acc.toFixed(4)} ` +
-                    `- val_loss: ${logs.val_loss.toFixed(4)} - val_acc: ${logs.val_acc.toFixed(4)}`
+                    `Epoch ${epoch + 1}/${EPOCHS} - loss: ${logs.loss.toFixed(4)} - acc: ${logs.acc.toFixed(4)} ` +
+                    `- val_loss: ${logs.val_loss.toFixed(4)} - val_acc: ${logs.val_acc.toFixed(4)}` +
+                    (logs.val_acc > bestValAcc ? ' ✓' : '')
                 );
+                if (logs.val_acc > bestValAcc) {
+                    bestValAcc = logs.val_acc;
+                    bestWeights = model.getWeights().map(w => w.clone());
+                    patience = 0;
+                } else {
+                    patience++;
+                    if (patience >= PATIENCE) {
+                        console.log(`\nEarly stopping at epoch ${epoch + 1} (best val_acc: ${(bestValAcc*100).toFixed(2)}%)`);
+                        model.stopTraining = true;
+                    }
+                }
             }
         }
     });
+
+    // Restore best weights
+    if (bestWeights) {
+        model.setWeights(bestWeights);
+        console.log(`\nRestored best weights (val_acc: ${(bestValAcc*100).toFixed(2)}%)`);
+    }
 
     const evalResult = model.evaluate(valX, valY);
     const valLoss = (await evalResult[0].data())[0];
@@ -160,6 +200,7 @@ async function train() {
     fs.writeFileSync(CONFIG_FILE, JSON.stringify({
         imuEnabled: IMU_ENABLED,
         landmarkFeatureSize: LANDMARK_FEATURE_SIZE,
+        angleFeatureSize: ANGLE_FEATURE_SIZE,
         imuFeatureSize: IMU_FEATURE_SIZE,
         totalFeatureSize: TOTAL_FEATURE_SIZE,
         numClasses: uniqueLabels.length,
