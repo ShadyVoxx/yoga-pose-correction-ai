@@ -75,7 +75,14 @@ for (let i = 1; i <= 6; i++) {
         fs.readFileSync(join(BAD_FORM_DIR, `bad_form_part${i}of6.json`), 'utf8')
     ));
 }
-console.log(`Loaded ${allRows.length} rows`);
+// Additional standing-pose samples to boost correction accuracy
+const additionalFile = join(__dirname, 'bad_form_additional_5800.json');
+if (fs.existsSync(additionalFile)) {
+    const extra = JSON.parse(fs.readFileSync(additionalFile, 'utf8'));
+    allRows.push(...extra);
+    console.log(`+ ${extra.length} additional standing-pose samples`);
+}
+console.log(`Loaded ${allRows.length} rows total`);
 
 // ── Horizontal flip augmentation (mirror left↔right landmarks + swap joint names)
 // Doubles the dataset, helps with left/right shoulder asymmetry
